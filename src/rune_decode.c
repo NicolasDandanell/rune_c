@@ -2,8 +2,7 @@
 // #include <string.h>
 #include "string.h"
 
-#include "decode.h"
-#include "parser_array.h"
+#include "rune_decode.h"
 
 // Add as optional flag
 #define assert(X)
@@ -30,7 +29,15 @@ typedef enum field_clearance {
         memset(resulting_struct, 0x00, struct_size);               \
     }
 
-// 0xE4 -> 0x110
+// Declare external definition of the parser array (generated on compilation of .rune files)
+extern message_info_t* parser_array[RUNE_PARSER_COUNT];
+
+/** Get the parser struct of a given message type from its index */
+inline message_info_t* get_parser(RUNE_PARSER_INDEX_TYPE parser_index) {
+    return parser_array[parser_index - 1];
+}
+
+// 0xE4 -> 0x110 - 0x144
 static size_t decode_message(const uint8_t* message_bytes, const size_t message_size, uint8_t* resulting_message, const message_info_t* message_parser, field_clearance_t clearance) {
 
     // Assert that none of the pointers are NULL
@@ -42,9 +49,11 @@ static size_t decode_message(const uint8_t* message_bytes, const size_t message_
     CLEAR_ALL_FIELDS(clearance, resulting_message, message_parser->message_size);
 
     // Expected end address of the message buffer
-    int8_t field_index = -1;
+    int8_t previous_field_index = -1;
     const size_t expected_end = (size_t)message_bytes + message_size;
     size_t error = 0;
+
+    bool has_verification_field = message_parser->verification_index >= 0;
 
     do {
         // Parse field header
@@ -56,31 +65,47 @@ static size_t decode_message(const uint8_t* message_bytes, const size_t message_
             // 3 most significant bits contain packaging type
             .packaging = (*message_bytes >> 5) & 0b111,
             // 5 least signification bits contain field index
-            .number    = *message_bytes & FIELD_INDEX_BITS
+            .index    = *message_bytes & RUNE_FIELD_INDEX_BITS
         };
 
-        // Check if field is within the known range (And not the verification field)
-        if (header.number != VERIFICATION_FIELD){
-            if (header.number > message_parser->largest_field) {
-                // If the message has a field outside the known range, then stop parsing there, as messages need to be parsed in numerical order, and from here on we can't parse the message
-                break;
-            }
-        } else {
-            header.number = message_parser->verification_index;
+        bool is_verification_field = has_verification_field && (header.index == RUNE_VERIFICATION_FIELD);
+
+        if (is_verification_field) {
+            // If the field is the verification field, set it to the index after the largest known message index, as that will be its position in the field_info array of the message parser
+            header.index = message_parser->verification_index;
         }
+
+        // See if the field is inside the known range (taking into the account that the message parser will have the value of largest_field + 1)
+        if (header.index > (message_parser->largest_field - is_verification_field)) {
+            // If the message has a field outside the known range, then stop parsing there, as messages need to be parsed in numerical order, and from here on we can't parse the message
+            break;
+        }
+
+        // PREVIOUS
+        // —————————
+        //
+        // Check if field is within the known range (And not the verification field)
+        // if (header.index != VERIFICATION_FIELD) {
+        //     if (header.index > message_parser->largest_field) {
+        //         // If the message has a field outside the known range, then stop parsing there, as messages need to be parsed in numerical order, and from here on we can't parse the message
+        //         break;
+        //     }
+        // } else {
+        //     header.index = message_parser->verification_index;
+        // }
 
         // Check for sudden NULL, which if not the first byte of the message, indicates an end of message.
         // · OTHERWISE - have an index which is the field number, and add it as we parse. If the next field is equal or smaller, consider it an end of message.
         // · Alternatively, if the message field was a VERIFICATION_FIELD, yet this message does not have a verification field declared in the parser, the "message_parser->verification_index"
         //   would be -128, making this next check fail
-        if (field_index >= header.number) {
+        if (previous_field_index >= header.index) {
             break;
         }
 
-        field_index = header.number;
+        previous_field_index = header.index;
 
         // Above check ensures this array access wil be valid
-        const field_info_t* field_info = &message_parser->field_info[header.number];
+        const field_info_t* field_info = &message_parser->field_info[header.index];
 
         ++message_bytes;
 
@@ -139,7 +164,7 @@ static size_t decode_message(const uint8_t* message_bytes, const size_t message_
                 // Copy the data
                 // ——————————————
 
-                if (field_info->parser_index == NO_PARSER) {
+                if (field_info->parser_index == RUNE_NO_PARSER) {
 
                     //Primitives
                     // ——————————
@@ -154,7 +179,7 @@ static size_t decode_message(const uint8_t* message_bytes, const size_t message_
                     // Submessages
                     // ————————————
 
-                    error = decode_message(message_bytes, data_size, &resulting_message[field_info->offset], parser_array[field_info->parser_index], clearance);
+                    error = decode_message(message_bytes, data_size, &resulting_message[field_info->offset], get_parser(field_info->parser_index), clearance);
 
                     if (error != NO_ERROR) {
                         return error;
@@ -223,22 +248,22 @@ size_t get_verification_position(const uint8_t* message_bytes, const size_t mess
 
         const field_header_t header = (field_header_t) {
             .packaging = (*message_bytes >> 5) & 0b111,
-            .number    = *message_bytes & FIELD_INDEX_BITS
+            .index    = *message_bytes & RUNE_FIELD_INDEX_BITS
         };
 
-        if ((header.number == VERIFICATION_FIELD)) {
+        if ((header.index == RUNE_VERIFICATION_FIELD)) {
             *verification_position = (expected_end - (size_t)message_bytes);
             error = NO_ERROR;
             return error;
         }
 
         // Check for sudden NULL, which if not the first byte of the message, indicates an end of message.
-        // OTHERWISE - have an index which is the field number, and add it as we parse. If the next field is smaller, consider it an end of message.
-        if (field_index >= header.number) {
+        // OTHERWISE - have an index which is the field index, and add it as we parse. If the next field is smaller, consider it an end of message.
+        if (field_index >= header.index) {
             break;
         }
 
-        field_index = header.number;
+        field_index = header.index;
 
         ++message_bytes;
 
@@ -284,6 +309,6 @@ size_t get_verification_position(const uint8_t* message_bytes, const size_t mess
     return error;
 }
 
-size_t dummy_function(size_t number) {
-    return number;
+size_t dummy_function(size_t index) {
+    return index;
 }

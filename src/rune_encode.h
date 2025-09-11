@@ -1,7 +1,7 @@
 #ifndef ENCODE_H
 #define ENCODE_H
 
-#include "protocol.h"
+#include "rune.h"
 
 // Functions
 // ——————————

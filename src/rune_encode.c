@@ -1,7 +1,11 @@
 #define ENCODING
 
 // #include <string.h>
+
+// Add ifdef check for local / own implementation???
 #include "string.h"
+
+#include "rune_encode.h"
 
 #ifdef UNIT_TEST
 #include <assert.h>
@@ -25,8 +29,6 @@
 #define CLZ(value, fallback) __builtin_clz(value)
 #endif
 
-
-#include "encode.h"
 
 /*
 
@@ -135,6 +137,14 @@
     }
 */
 
+// Declare external definition of the parser array (generated on compilation of .rune files)
+extern message_info_t* parser_array[];
+
+/** Get the parser struct of a given message type from its index */
+inline message_info_t* get_parser(RUNE_PARSER_INDEX_TYPE index) {
+    return parser_array[index - 1];
+}
+
 // Header
 // ———————
 
@@ -206,7 +216,7 @@ size_t encode_message(const uint8_t* struct_bytes, const size_t struct_size, uin
             // If field has a parser, then it's a submessage, and this function will be called recursively
             if (field->parser_index != NO_PARSER) {
                 TEST_PRINT("Substruct\n");
-                data_size = get_encoded_size(&struct_bytes[field->offset], field->size, parser_array[field->parser_index]);
+                data_size = get_encoded_size(&struct_bytes[field->offset], field->size, get_parser(field->parser_index));
 
                 // Check that resulting encoded data size is not 0 - Could be if all fields are 0
                 if (data_size != 0) {
@@ -228,7 +238,7 @@ size_t encode_message(const uint8_t* struct_bytes, const size_t struct_size, uin
 
                     // Recursively call this function
                     // ? Ignore return value ?
-                    encode_message(&struct_bytes[field->offset], field->size, &encoded_buffer[buffer_index], encoded_buffer_size - buffer_index, &data_size, parser_array[field->parser_index]);
+                    encode_message(&struct_bytes[field->offset], field->size, &encoded_buffer[buffer_index], encoded_buffer_size - buffer_index, &data_size, get_parser(field->parser_index));
 
                     buffer_index += data_size;
                 }
@@ -311,7 +321,13 @@ size_t get_encoded_size(const uint8_t* struct_bytes, const size_t struct_size, c
 
     TEST_PRINT("Get encoded size\n");
 
-    const size_t last_index = (message_parser->verification_index != LACKS_VERIFICATION_FIELD) ? message_parser->verification_index : message_parser->largest_field;
+    const size_t last_index; // = (message_parser->verification_index != LACKS_VERIFICATION_FIELD) ? message_parser->verification_index : message_parser->largest_field;
+
+    if (message_parser->verification_index != LACKS_VERIFICATION_FIELD) {
+        last_index = message_parser->verification_index;
+    } else {
+        last_index = message_parser->largest_field;
+    }
 
     size_t index = 0;
     size_t encoded_size = 0;
@@ -327,7 +343,7 @@ size_t get_encoded_size(const uint8_t* struct_bytes, const size_t struct_size, c
 
         if (field->parser_index != NO_PARSER) {
             TEST_PRINT("\tSubstruct\n");
-            data_size = get_encoded_size(&struct_bytes[field->offset], field->size, parser_array[field->parser_index]);
+            data_size = get_encoded_size(&struct_bytes[field->offset], field->size, get_parser(field->parser_index));
             metadata_size = GET_NUMBER_PACKAGE_SIZE(data_size);
             TEST_PRINT("\t\tData size: %u and metadata %u\n", data_size, metadata_size);
         } else {
