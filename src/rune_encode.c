@@ -138,10 +138,10 @@
 */
 
 // Declare external definition of the parser array (generated on compilation of .rune files)
-extern message_info_t* parser_array[];
+extern rune_message_info_t* parser_array[];
 
 /** Get the parser struct of a given message type from its index */
-inline message_info_t* get_parser(RUNE_PARSER_INDEX_TYPE index) {
+inline rune_message_info_t* get_parser(RUNE_PARSER_INDEX_TYPE index) {
     return parser_array[index - 1];
 }
 
@@ -187,14 +187,14 @@ inline message_info_t* get_parser(RUNE_PARSER_INDEX_TYPE index) {
 #define GET_ARRAY_TYPE(metadata_size) (0b100 & (metadata_size / 2))
 
 // 0x160 -> 0x168 -> 0x178 !!!
-size_t encode_message(const uint8_t* struct_bytes, const size_t struct_size, uint8_t* encoded_buffer, const size_t encoded_buffer_size, size_t* encoded_size, const message_info_t* message_parser) {
+size_t encode_message(const uint8_t* struct_bytes, const size_t struct_size, uint8_t* encoded_buffer, const size_t encoded_buffer_size, size_t* encoded_size, const rune_message_info_t* message_parser) {
     ASSERT(struct_bytes != NULL);
     ASSERT(struct_size != 0);
     ASSERT(message_parser != NULL);
 
     TEST_PRINT("Encoded message");
 
-    const size_t last_index = message_parser->largest_field;
+    const size_t last_index = message_parser->parsing_data.largest_field;
 
     size_t buffer_index = 0;
     size_t field_index = 0;
@@ -203,7 +203,7 @@ size_t encode_message(const uint8_t* struct_bytes, const size_t struct_size, uin
         TEST_PRINT("Index is %zu\n", field_index);
 
         // Get field pointer for easier readability
-        const field_info_t* field = &message_parser->field_info[field_index];
+        const rune_field_info_t* field = &message_parser->field_info[field_index];
 
         uint32_t metadata_size = 0;
         uint32_t data_size = 0;
@@ -314,14 +314,14 @@ size_t encode_message(const uint8_t* struct_bytes, const size_t struct_size, uin
 }
 
 // 0x74 --> 0x94 / 0xC0
-size_t get_encoded_size(const uint8_t* struct_bytes, const size_t struct_size, const message_info_t* message_parser) {
+size_t get_encoded_size(const uint8_t* struct_bytes, const size_t struct_size, const rune_message_info_t* message_parser) {
     ASSERT(struct_bytes != NULL);
     ASSERT(struct_size != 0);
     ASSERT(message_parser != NULL);
 
     TEST_PRINT("Get encoded size\n");
 
-    const size_t last_index = message_parser->largest_field;
+    const size_t last_index = message_parser->parsing_data.largest_field;
 
     size_t index = 0;
     size_t encoded_size = 0;
@@ -330,7 +330,7 @@ size_t get_encoded_size(const uint8_t* struct_bytes, const size_t struct_size, c
         TEST_PRINT("\tIndex is %zu\n", index);
 
         // Get field pointer for easier readability
-        const field_info_t* field = &message_parser->field_info[index];
+        const rune_field_info_t* field = &message_parser->field_info[index];
 
         uint32_t metadata_size = 0;
         uint32_t data_size = 0;
