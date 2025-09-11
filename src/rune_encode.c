@@ -186,7 +186,7 @@ inline message_info_t* get_parser(RUNE_PARSER_INDEX_TYPE index) {
 // 4 -> 0b10 & 0b100 = 0b110 (ARRAY_LARGE)
 #define GET_ARRAY_TYPE(metadata_size) (0b100 & (metadata_size / 2))
 
-// 0x160 -> 0x168 -> 0x16C
+// 0x160 -> 0x168 -> 0x178 !!!
 size_t encode_message(const uint8_t* struct_bytes, const size_t struct_size, uint8_t* encoded_buffer, const size_t encoded_buffer_size, size_t* encoded_size, const message_info_t* message_parser) {
     ASSERT(struct_bytes != NULL);
     ASSERT(struct_size != 0);
@@ -194,7 +194,7 @@ size_t encode_message(const uint8_t* struct_bytes, const size_t struct_size, uin
 
     TEST_PRINT("Encoded message");
 
-    const size_t last_index = (message_parser->verification_index != LACKS_VERIFICATION_FIELD) ? message_parser->verification_index : message_parser->largest_field;
+    const size_t last_index = message_parser->largest_field;
 
     size_t buffer_index = 0;
     size_t field_index = 0;
@@ -214,7 +214,7 @@ size_t encode_message(const uint8_t* struct_bytes, const size_t struct_size, uin
         if (field->size != 0) {
 
             // If field has a parser, then it's a submessage, and this function will be called recursively
-            if (field->parser_index != NO_PARSER) {
+            if (field->parser_index != RUNE_NO_PARSER) {
                 TEST_PRINT("Substruct\n");
                 data_size = get_encoded_size(&struct_bytes[field->offset], field->size, get_parser(field->parser_index));
 
@@ -321,13 +321,7 @@ size_t get_encoded_size(const uint8_t* struct_bytes, const size_t struct_size, c
 
     TEST_PRINT("Get encoded size\n");
 
-    const size_t last_index; // = (message_parser->verification_index != LACKS_VERIFICATION_FIELD) ? message_parser->verification_index : message_parser->largest_field;
-
-    if (message_parser->verification_index != LACKS_VERIFICATION_FIELD) {
-        last_index = message_parser->verification_index;
-    } else {
-        last_index = message_parser->largest_field;
-    }
+    const size_t last_index = message_parser->largest_field;
 
     size_t index = 0;
     size_t encoded_size = 0;
@@ -341,7 +335,7 @@ size_t get_encoded_size(const uint8_t* struct_bytes, const size_t struct_size, c
         uint32_t metadata_size = 0;
         uint32_t data_size = 0;
 
-        if (field->parser_index != NO_PARSER) {
+        if (field->parser_index != RUNE_NO_PARSER) {
             TEST_PRINT("\tSubstruct\n");
             data_size = get_encoded_size(&struct_bytes[field->offset], field->size, get_parser(field->parser_index));
             metadata_size = GET_NUMBER_PACKAGE_SIZE(data_size);
