@@ -1,6 +1,5 @@
 #include <stdbool.h>
-// #include <string.h>
-#include "string.h"
+#include <string.h>
 
 #include "rune_decode.h"
 
@@ -37,7 +36,7 @@ inline message_info_t* get_parser(RUNE_PARSER_INDEX_TYPE parser_index) {
     return parser_array[parser_index - 1];
 }
 
-// 0xE4 -> 0x110 - 0x144
+// 0xE4 -> 0x118
 static size_t decode_message(const uint8_t* message_bytes, const size_t message_size, uint8_t* resulting_message, const message_info_t* message_parser, field_clearance_t clearance) {
 
     // Assert that none of the pointers are NULL
@@ -53,8 +52,6 @@ static size_t decode_message(const uint8_t* message_bytes, const size_t message_
     const size_t expected_end = (size_t)message_bytes + message_size;
     size_t error = 0;
 
-    bool has_verification_field = message_parser->verification_index >= 0;
-
     do {
         // Parse field header
         // ———————————————————
@@ -68,36 +65,14 @@ static size_t decode_message(const uint8_t* message_bytes, const size_t message_
             .index    = *message_bytes & RUNE_FIELD_INDEX_BITS
         };
 
-        bool is_verification_field = has_verification_field && (header.index == RUNE_VERIFICATION_FIELD);
-
-        if (is_verification_field) {
-            // If the field is the verification field, set it to the index after the largest known message index, as that will be its position in the field_info array of the message parser
-            header.index = message_parser->verification_index;
-        }
-
         // See if the field is inside the known range (taking into the account that the message parser will have the value of largest_field + 1)
-        if (header.index > (message_parser->largest_field - is_verification_field)) {
+        if (header.index > message_parser->largest_field) {
             // If the message has a field outside the known range, then stop parsing there, as messages need to be parsed in numerical order, and from here on we can't parse the message
             break;
         }
 
-        // PREVIOUS
-        // —————————
-        //
-        // Check if field is within the known range (And not the verification field)
-        // if (header.index != VERIFICATION_FIELD) {
-        //     if (header.index > message_parser->largest_field) {
-        //         // If the message has a field outside the known range, then stop parsing there, as messages need to be parsed in numerical order, and from here on we can't parse the message
-        //         break;
-        //     }
-        // } else {
-        //     header.index = message_parser->verification_index;
-        // }
-
         // Check for sudden NULL, which if not the first byte of the message, indicates an end of message.
         // · OTHERWISE - have an index which is the field number, and add it as we parse. If the next field is equal or smaller, consider it an end of message.
-        // · Alternatively, if the message field was a VERIFICATION_FIELD, yet this message does not have a verification field declared in the parser, the "message_parser->verification_index"
-        //   would be -128, making this next check fail
         if (previous_field_index >= header.index) {
             break;
         }
@@ -231,80 +206,76 @@ size_t decode_message_delta(const uint8_t* message_bytes, const size_t message_s
 
 }
 
-// get_verification_position - 0x5C
-size_t get_verification_position(const uint8_t* message_bytes, const size_t message_size, size_t* verification_position) {
+size_t decode_verification(const uint8_t* message_bytes, const size_t message_size, uint8_t* resulting_field, const message_info_t* message_parser, uint8_t** verification_end_pointer) {
+
     // Assert that none of the pointers are NULL
     assert(message_bytes != NULL);
-    assert(verification_position != NULL);
+    assert(resulting_message != NULL);
+    assert(message_parser != NULL);
+    assert(verification_end_pointer != NULL);
 
+    // Parse field header
+    // ———————————————————
+
+    size_t error = 0;
+
+    uint32_t data_size = 0;
     const size_t expected_end = (size_t)message_bytes + message_size;
-    int8_t field_index = -1;
-    size_t error = NO_VERIFICATION_FIELD;
 
-    *verification_position = 0;
+    field_header_t header = (field_header_t) {
+        // 3 most significant bits contain packaging type
+        .packaging = (*message_bytes >> 5) & 0b111,
+        // 5 least signification bits contain field index
+        .index    = *message_bytes & RUNE_FIELD_INDEX_BITS
+    };
 
-    do {
-        uint32_t data_size = 0;
+    // Check if verification field (Always 0)
+    if (header.index != 0) {
+        return NO_VERIFICATION_FIELD;
+    }
 
-        const field_header_t header = (field_header_t) {
-            .packaging = (*message_bytes >> 5) & 0b111,
-            .index    = *message_bytes & RUNE_FIELD_INDEX_BITS
-        };
+    if (header.packaging != BOOLEAN_TRUE) {
+        uint8_t type_size = (header.packaging & 0x03);
+        uint8_t metadata_size = 0;
 
-        if ((header.index == RUNE_VERIFICATION_FIELD)) {
-            *verification_position = (expected_end - (size_t)message_bytes);
-            error = NO_ERROR;
+        // Primitive case
+        // ———————————————
+
+        data_size = (1 << type_size);
+
+        // Array or submessage
+        // ————————————————————
+
+        // Metadata will be set to 0 if not an array, making the next operations inconsequential
+        metadata_size = (1 << type_size) * ((header.packaging & ARRAY_SMALL) != 0);
+
+        // Safety check - Within message bounds
+        if (((size_t)message_bytes + metadata_size) > expected_end) {
+            error = OUT_OF_MESSAGE_BOUNDS;
             return error;
         }
 
-        // Check for sudden NULL, which if not the first byte of the message, indicates an end of message.
-        // OTHERWISE - have an index which is the field index, and add it as we parse. If the next field is smaller, consider it an end of message.
-        if (field_index >= header.index) {
-            break;
+        // Get size of data (if no error)
+        if ((metadata_size * (error == 0)) != 0) {
+            memcpy(&data_size, message_bytes, metadata_size);
         }
 
-        field_index = header.index;
+        // Increment counter. If there was an error, operation will be aborted, so it does not matter in that case
+        message_bytes += metadata_size;
 
-        ++message_bytes;
-
-        if (header.packaging != BOOLEAN_TRUE) {
-            uint8_t type_size = (header.packaging & 0x03);
-            uint8_t metadata_size = 0;
-
-            // Primitive case
-            // ———————————————
-
-            data_size = (1 << type_size);
-
-            // Array or submessage
-            // ————————————————————
-
-            // Metadata will be set to 0 if not an array, making the next operations inconsequential
-            metadata_size = (1 << type_size) * ((header.packaging & ARRAY_SMALL) != 0);
-
-            // Safety check - Within message bounds
-            if (((size_t)message_bytes + metadata_size) > expected_end) {
-                error = OUT_OF_MESSAGE_BOUNDS;
-                return error;
-            }
-
-            // Get size of data (if no error)
-            if ((metadata_size * (error == 0)) != 0) {
-                memcpy(&data_size, message_bytes, metadata_size);
-            }
-
-            // Increment counter. If there was an error, operation will be aborted, so it does not matter in that case
-            message_bytes += metadata_size;
-
-            // Safety check - Within message bounds
-            if (((size_t)message_bytes + data_size) > expected_end) {
-                error = OUT_OF_MESSAGE_BOUNDS;
-                return error;
-            }
-
-            message_bytes += data_size;
+        // Safety check - Within message bounds
+        if (((size_t)message_bytes + data_size) > expected_end) {
+            error = OUT_OF_MESSAGE_BOUNDS;
+            return error;
         }
-    } while ((size_t)message_bytes < expected_end);
+
+        message_bytes += data_size;
+    } else {
+        *resulting_field = 0x01;
+        message_bytes += 1;
+    }
+
+    *verification_end_pointer = message_bytes;
 
     return error;
 }
