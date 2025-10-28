@@ -108,11 +108,8 @@ typedef struct RUNIC_METADATA rune_message_info {
     /** Field metadata */
     rune_parsing_data_t parsing_data;
 
-    /** Index of the verification field (Always -128 if no verification field) */
-    int8_t verification_index;
-
-    /** Array of field_info_t for every field */
-    rune_field_info_t field_info[];
+    /** Array of field_info_t for every field - Size will be dynamic, or defined in rune_definitions.h file if not C99 or higher */
+    rune_field_info_t field_info[RUNE_FIELD_INFO_COUNT];
 } rune_message_info_t;
 
 typedef struct RUNIC_METADATA rune_field_header {

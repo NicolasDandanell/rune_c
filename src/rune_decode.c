@@ -65,7 +65,7 @@ static rune_status_t decode_message(const uint8_t* message_bytes, const size_t m
             .index    = *message_bytes & RUNE_FIELD_INDEX_BITS
         };
 
-        // See if the field is inside the known range (taking into the account that the message parser will have the value of largest_field + 1)
+        // See if the field is inside the known range
         if (header.index > message_parser->parsing_data.largest_field) {
             // If the message has a field outside the known range, then stop parsing there, as messages need to be parsed in numerical order, and from here on we can't parse the message
             break;
@@ -77,6 +77,7 @@ static rune_status_t decode_message(const uint8_t* message_bytes, const size_t m
             break;
         }
 
+        // Update previous field index
         previous_field_index = header.index;
 
         // Above check ensures this array access wil be valid
