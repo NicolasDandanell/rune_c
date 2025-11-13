@@ -23,11 +23,6 @@
 }
 
 static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor, bool clear_fields) {
-    // Assert that none of the pointers are NULL
-    RUNE_ASSERT(encoded_buffer != NULL);
-    RUNE_ASSERT(resulting_message != NULL);
-    RUNE_ASSERT(descriptor != NULL);
-
     const uintptr_t expected_end = (uintptr_t)encoded_buffer + buffer_size;
 
     int_fast8_t previous_index = -1;
@@ -38,7 +33,7 @@ static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer
 
         const rune_packaging_t packaging = (*encoded_buffer & RUNE_PACKAGING_BITS) >> 5;
         const int_fast8_t index = *encoded_buffer & RUNE_FIELD_INDEX_BITS;
-        uint32_t size = (1 << (packaging & 0b011));
+        uint32_t size = ((uint32_t)1 << (packaging & 0b011));
 
         // Check that we are parsing fields in order. Fields must be encoded in ascending index order
         if (previous_index >= index) {
@@ -47,7 +42,7 @@ static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer
 
         // See if the field is inside the known range. If not stop parsing
         if (index > descriptor->largest_field) {
-            return RUNE_SUCCESS;
+            break;
         }
 
         // Update previous index for next loop iteration
@@ -155,29 +150,44 @@ static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer
             }
         }
 
-        // Check for null termination, and break without error if a null terminator is found
-        // Previous index is not found, as at this point it was set to whatever was just parsed, and thus the next index cannot legally be 0 ever
-        if (*encoded_buffer == 0x00) {
-            return RUNE_SUCCESS;
-        }
+        // Check that we have not reached or surpassed the end of the message
+        // Also, check for null termination, and break without error if a null terminator is found
+        // Previous index is not needed, as at this point it was set to whatever was just parsed, and thus the next index cannot legally be 0 ever
+    } while (((uintptr_t)encoded_buffer < expected_end) && (*encoded_buffer != 0x00));
 
-        // End check
-        if ((uintptr_t)encoded_buffer >= expected_end) {
-            return RUNE_SUCCESS;
-        };
-    } while (1);
+    return RUNE_SUCCESS;
 }
 
 rune_status_t rune_decode_absolute(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
+    // Assert that none of the pointers are NULL
+    RUNE_ASSERT(encoded_buffer != NULL);
+    RUNE_ASSERT(resulting_message != NULL);
+    RUNE_ASSERT(descriptor != NULL);
+
+    // Clear resulting message
     RUNE_CLEAR_MEMORY(resulting_message, &resulting_message[descriptor->size]);
+
+    // Decode encoded message
     return rune_decode_internal(encoded_buffer, buffer_size, resulting_message, descriptor, false);
 }
 
 rune_status_t rune_decode_delta(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
+    // Assert that none of the pointers are NULL
+    RUNE_ASSERT(encoded_buffer != NULL);
+    RUNE_ASSERT(resulting_message != NULL);
+    RUNE_ASSERT(descriptor != NULL);
+
+    // Decode encoded message
     return rune_decode_internal(encoded_buffer, buffer_size, resulting_message, descriptor, true);
 }
 
 rune_status_t rune_decode_pristine(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
+    // Assert that none of the pointers are NULL
+    RUNE_ASSERT(encoded_buffer != NULL);
+    RUNE_ASSERT(resulting_message != NULL);
+    RUNE_ASSERT(descriptor != NULL);
+
+    // Decode encoded message
     return rune_decode_internal(encoded_buffer, buffer_size, resulting_message, descriptor, false);
 }
 
