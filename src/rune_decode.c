@@ -169,6 +169,90 @@ rune_status_t rune_decode_delta(const uint8_t* restrict encoded_buffer, const si
     return rune_decode_internal(encoded_buffer, buffer_size, resulting_message, descriptor, true);
 }
 
-rune_status_t rune_decode_pristine(const uint8_t* restrict message_bytes, const size_t message_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
-    return rune_decode_internal(message_bytes, message_size, resulting_message, descriptor, false);
+rune_status_t rune_decode_pristine(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
+    return rune_decode_internal(encoded_buffer, buffer_size, resulting_message, descriptor, false);
+}
+
+rune_status_t rune_extract_verifier(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict verifier, size_t* data_start_index, const rune_descriptor_t* restrict descriptor) {
+    // Assert that none of the pointers are NULL
+    RUNE_ASSERT(encoded_buffer != NULL);
+    RUNE_ASSERT(verifier != NULL);
+    RUNE_ASSERT(data_start_index != NULL);
+    RUNE_ASSERT(descriptor != NULL);
+
+    // Check if field had a declared verifier
+    if (!descriptor->parsing_data.has_verification) {
+        return RUNE_NO_VERIFIER;
+    }
+
+    const uintptr_t data_start = (uintptr_t)encoded_buffer;
+    const uintptr_t expected_end = (uintptr_t)encoded_buffer + buffer_size;
+
+    const rune_packaging_t packaging = (*encoded_buffer & RUNE_PACKAGING_BITS) >> 5;
+    const int_fast8_t index = *encoded_buffer & RUNE_FIELD_INDEX_BITS;
+    uint32_t size = (1 << (packaging & 0b011));
+
+    const rune_field_info_t* verifier_field = &descriptor->field_info[0];
+
+    // Verifier fields have index 0. Since fields must be encoded in order, if the first field is not 0, then there is no verifier in message.
+    if (index != 0) {
+        return RUNE_NO_VERIFIER;
+    }
+
+    // Get data size if array type
+    // ————————————————————————————
+
+    // Out of message bounds check
+    if ((uintptr_t)encoded_buffer + size > expected_end) {
+        return RUNE_OUT_OF_MESSAGE_BOUNDS;
+    }
+
+    uint8_t* size_ptr = (uint8_t*)&size;
+    const uint_fast32_t array_size_counter = size * ((packaging & RUNE_ARRAY_SMALL) >> 2);
+
+    // Will only run if array_size_counter is not 0, which would indicate
+    for (uint_fast32_t i = 0; i < array_size_counter; ++i) {
+        *size_ptr = *encoded_buffer;
+        ++size_ptr;
+        ++encoded_buffer;
+    }
+
+    // Size check
+    // ———————————
+
+    // Out of message bounds check
+    if ((uintptr_t)encoded_buffer + size > expected_end) {
+        return RUNE_OUT_OF_MESSAGE_BOUNDS;
+    }
+
+    // Out of field bounds check
+    if (size > verifier_field->size) {
+        return RUNE_OUT_OF_FIELD_BOUNDS;
+    }
+
+    // Extract data into provided pointer
+    // ———————————————————————————————————
+
+    const uint8_t* field_endpoint = &verifier[verifier_field->offset + size];
+    const uint8_t* end_of_field = &verifier[verifier_field->offset + verifier_field->size];
+    uint8_t* restrict field_pointer = &verifier[verifier_field->offset];
+
+    do {
+        if (field_endpoint - field_pointer >= 4) {
+            // Set only value if field is known
+            *(uint32_t*)field_pointer = *(uint32_t*)encoded_buffer;
+            field_pointer += 4;
+            encoded_buffer += 4;
+        } else {
+            // Set only value if field is known
+            *field_pointer = *encoded_buffer;
+            field_pointer += 1;
+            encoded_buffer += 1;
+        }
+    } while (field_pointer < field_endpoint);
+
+    // Return size through pointer
+    *data_start_index = (uintptr_t)encoded_buffer - data_start;
+
+    return RUNE_SUCCESS;
 }
