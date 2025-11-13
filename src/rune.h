@@ -110,7 +110,7 @@ typedef struct RUNIC_METADATA rune_message_info {
 
     /** Array of field_info_t for every field - Size will be dynamic, or defined in rune_definitions.h file if not C99 or higher */
     rune_field_info_t field_info[RUNE_FIELD_INFO_COUNT];
-} rune_message_info_t;
+} rune_descriptor_t;
 
 typedef struct RUNIC_METADATA rune_field_header {
     /** The type of data of the encoded field. Must be a value from the packaging_t enum */

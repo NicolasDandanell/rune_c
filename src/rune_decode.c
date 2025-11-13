@@ -1,284 +1,174 @@
-#include <stdbool.h>
+#include "rune.h"
+#include "rune_decode.h"
 #include <string.h>
 
-#include "rune_decode.h"
-
 // Add as optional flag
-#define assert(X)
+#define RUNE_ASSERT(X)
 
-/**
- * @brief Enum for decoding style. Will define how the resulting struct is populated.
- */
-typedef enum rune_field_clearance {
-    /** Clear all the struct fields that are present in the encoded message */
-    CLEAR_PRESENT = 0,
-    /** Clear all the struct fields */
-    CLEAR_ALL     = 1,
-    /** Do not clear any of the struct fields (Assumes pristine zero-initialized struct) */
-    CLEAR_NONE    = 2
-} rune_field_clearance_t;
-
-#define CLEAR_FIELD(clearance, field, field_size) \
-    if (clearance == CLEAR_PRESENT) {             \
-        memset(field, 0x00, field_size);          \
-    }                                             \
-
-#define CLEAR_ALL_FIELDS(clearance, resulting_struct, struct_size) \
-    if (clearance == CLEAR_ALL) {                                  \
-        memset(resulting_struct, 0x00, struct_size);               \
-    }
-
-// Declare external definition of the parser array (generated on compilation of .rune files)
-extern rune_message_info_t* parser_array[RUNE_PARSER_COUNT];
-
-/** Get the parser struct of a given message type from its index */
-inline rune_message_info_t* get_parser(RUNE_PARSER_INDEX_TYPE parser_index) {
-    return parser_array[parser_index - 1];
+// Clear memory area, setting it all to 0x00. Used instead of memset(0x00) for speed, and in case no std library is required
+// Note: Unknown fields will not clear anything, as their size is zero, so data_start == data_end
+#define RUNE_CLEAR_MEMORY(data_start, data_end) {          \
+    uint8_t* restrict clearing_pointer = data_start;       \
+    if (data_start < data_end) {                           \
+        do {                                               \
+            if (data_end - clearing_pointer >= 4) {        \
+                *(uint32_t*)clearing_pointer = 0x00000000; \
+                clearing_pointer += 4;                     \
+            } else {                                       \
+                *clearing_pointer = 0x00;                  \
+                clearing_pointer += 1;                     \
+            }                                              \
+        } while (clearing_pointer < data_end);             \
+    }                                                      \
 }
 
-// 0xE4 -> 0x11C
-static rune_status_t decode_message(const uint8_t* message_bytes, const size_t message_size, uint8_t* resulting_message, const rune_message_info_t* message_parser, rune_field_clearance_t clearance) {
-
+static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor, bool clear_fields) {
     // Assert that none of the pointers are NULL
-    assert(message_bytes != NULL);
-    assert(resulting_message != NULL);
-    assert(message_parser != NULL);
+    RUNE_ASSERT(encoded_buffer != NULL);
+    RUNE_ASSERT(resulting_message != NULL);
+    RUNE_ASSERT(descriptor != NULL);
 
-    // Clear all fields if clearance set to CLEAR_ALL
-    CLEAR_ALL_FIELDS(clearance, resulting_message, message_parser->size);
+    const uintptr_t expected_end = (uintptr_t)encoded_buffer + buffer_size;
 
-    // Expected end address of the message buffer
-    int8_t previous_field_index = -1;
-    const size_t expected_end = (size_t)message_bytes + message_size;
-    rune_status_t status = RUNE_SUCCESS;
+    int_fast8_t previous_index = -1;
+
+    size_t status = 0;
 
     do {
         // Parse field header
         // ———————————————————
 
-        uint32_t data_size = 0;
+        const rune_packaging_t packaging = (*encoded_buffer & RUNE_PACKAGING_BITS) >> 5;
+        const int_fast8_t index = *encoded_buffer & RUNE_FIELD_INDEX_BITS;
+        uint32_t size = (1 << (packaging & 0b011));
 
-        rune_field_header_t header = (rune_field_header_t) {
-            // 3 most significant bits contain packaging type
-            .packaging = (*message_bytes >> 5) & 0b111,
-            // 5 least signification bits contain field index
-            .index    = *message_bytes & RUNE_FIELD_INDEX_BITS
-        };
+        // Check that we are parsing fields in order. Fields must be encoded in ascending index order
+        status |= (previous_index >= index) << RUNE_MALFORMED_MESSAGE_SHIFT;
 
-        // See if the field is inside the known range
-        if (header.index > message_parser->parsing_data.largest_field) {
-            // If the message has a field outside the known range, then stop parsing there, as messages need to be parsed in numerical order, and from here on we can't parse the message
+        // See if the field is inside the known range. If not stop parsing
+        if ((status != RUNE_SUCCESS) || (index > descriptor->largest_field)) {
             break;
         }
 
-        // Check for sudden NULL, which if not the first byte of the message, indicates an end of message.
-        // · OTHERWISE - have an index which is the field number, and add it as we parse. If the next field is equal or smaller, consider it an end of message.
-        if (previous_field_index >= header.index) {
-            break;
-        }
+        // Update previous index for next loop iteration
+        previous_index = index;
 
-        // Update previous field index
-        previous_field_index = header.index;
+        const rune_field_info_t* restrict field_info = &descriptor->field_info[index];
 
-        // Above check ensures this array access wil be valid
-        const rune_field_info_t* field_info = &message_parser->field_info[header.index];
+        const bool known_field = field_info->size != 0;
 
-        ++message_bytes;
+        // Advance pointer. Will hit either data, next header if boolean, or end of message
+        ++encoded_buffer;
 
-        // Special case - Boolean
-        // ———————————————————————
-
-        if (header.packaging != BOOLEAN_TRUE) {
-
-            // Main cases
-            // ———————————
-
-            const uint8_t type_size = (header.packaging & 0x03);
-            uint8_t metadata_size = 0;
-
-            // Primitive case
-            // ———————————————
-
-            data_size = (1 << type_size);
-
-            // Array or submessage
-            // ————————————————————
-
-            // Metadata will be set to 0 if not an array, making the next operations inconsequential
-            metadata_size = (1 << type_size) * ((header.packaging & ARRAY_SMALL) != 0);
-
-            // Safety check - Within message bounds
-            if (((size_t)message_bytes + metadata_size) > expected_end) {
-                status = RUNE_OUT_OF_MESSAGE_BOUNDS;
-                break;
-            }
-
-            // Get size of data (if no error)
-            memcpy(&data_size, message_bytes, (metadata_size * (status == 0)));
-
-            // Increment counter. If there was an error, operation will be aborted, so it does not matter in that case
-            message_bytes += metadata_size;
-
-            // Last safety checks
-            // ———————————————————
-
-            // Safety check - Within message bounds
-            if (((size_t)message_bytes + data_size) > expected_end) {
-                status = RUNE_OUT_OF_MESSAGE_BOUNDS;
-                break;
-            }
-
-            // Check if field is known - Skipped field indexes will have a size of 0
-            if (field_info->size != 0) {
-
-                // Safety check - Within field bounds
-                if (data_size > field_info->size) {
-                    status = RUNE_OUT_OF_FIELD_BOUNDS;
-                    break;
+        if (packaging == RUNE_BOOLEAN_TRUE) {
+            // Check if field is known
+            if (known_field) {
+                // Clear field if flag is set
+                if (clear_fields) {
+                    const uint8_t* end_of_field = &resulting_message[field_info->offset + field_info->size];
+                    uint8_t* restrict field_pointer = &resulting_message[field_info->offset];
+                    RUNE_CLEAR_MEMORY(field_pointer, end_of_field);
                 }
 
-                // Copy the data
-                // ——————————————
-
-                if (field_info->parser_index == RUNE_NO_PARSER) {
-
-                    //Primitives
-                    // ——————————
-
-                    // Clear field if clearance is CLEAR_PRESENT
-                    CLEAR_FIELD(clearance, &resulting_message[field_info->offset], field_info->size)
-
-                    // Copy the data into the field space
-                    memcpy(&resulting_message[field_info->offset], message_bytes, data_size);
-                } else {
-
-                    // Submessages
-                    // ————————————
-
-                    status = decode_message(message_bytes, data_size, &resulting_message[field_info->offset], get_parser(field_info->parser_index), clearance);
-
-                    if (status != RUNE_SUCCESS) {
-                        break;
-                    }
-                }
-            }
-
-            message_bytes += data_size;
-        } else {
-            // Check if field is known - Skipped field indexes will have a size of 0
-            if (field_info->size != 0) {
+                // Set field value to 1
                 resulting_message[field_info->offset] = true;
             }
-        }
-    } while ((size_t)message_bytes < expected_end);
+        } else {
+            // Check if the data is within the message bounds
+            status |= ((uintptr_t)encoded_buffer + size > expected_end) << RUNE_OUT_OF_MESSAGE_BOUNDS_SHIFT;
 
-    return status;
-}
+            if (status != RUNE_SUCCESS) {
+                break;
+            }
 
-/**
- * @brief Decode a message assuming all the fields are zero-initialized
- *
- * @param message_bytes
- * @param message_size
- * @param resulting_message
- * @param message_parser
- * @return size_t
- */
-rune_status_t decode_message_pristine(const uint8_t* message_bytes, const size_t message_size, uint8_t* resulting_message, const rune_message_info_t* message_parser) {
+            // Array case
+            // ———————————
 
-    // Assume the message is already 0, and populate the fields which are present
-    return decode_message(message_bytes, message_size, resulting_message, message_parser, CLEAR_NONE);
-}
+            uint8_t* size_ptr = (uint8_t*)&size;
+            const uint_fast32_t array_size_counter = size * ((packaging & RUNE_ARRAY_SMALL) >> 2);
 
-/** Decodes the message overwriting all fields, and assuming all missing fields are 0. */
-rune_status_t decode_message_absolute(const uint8_t* message_bytes, const size_t message_size, uint8_t* resulting_message, const rune_message_info_t* message_parser) {
+            // Will only run if array_size_counter is not 0, which would indicate
+            for (uint_fast32_t i = 0; i < array_size_counter; ++i) {
+                *size_ptr = *encoded_buffer;
+                ++size_ptr;
+                ++encoded_buffer;
+            }
 
-    // Clear all fields (even those not present), then add the values
-    // Non-present fields will thus set to 0
-    return decode_message(message_bytes, message_size, resulting_message, message_parser, CLEAR_ALL);
-}
+            // Check that the data is within the bounds of the message
+            status |= ((uintptr_t)encoded_buffer + size > expected_end) << RUNE_OUT_OF_MESSAGE_BOUNDS_SHIFT;
 
-/** Decodes the message, changing only the sent fields and keeping all others as is. */
-rune_status_t decode_message_delta(const uint8_t* message_bytes, const size_t message_size, uint8_t* resulting_message, const rune_message_info_t* message_parser) {
+            // Add data to resulting message
+            // ——————————————————————————————
 
-    // Clear field if present, and add value
-    // Non-present fields will thus be left as is
-    return decode_message(message_bytes, message_size, resulting_message, message_parser, CLEAR_PRESENT);
+            // Check if message fits within field bounds
+            status |= (known_field * (size > field_info->size)) << RUNE_OUT_OF_FIELD_BOUNDS_SHIFT;
 
-}
+            if (status == RUNE_SUCCESS) {
+                bool is_submessage = FIELD_IS_SUBMESSAGE(descriptor, index);
 
-// 0x1B6 - 0x148 = 0x6E
-rune_status_t decode_verification(const uint8_t* message_bytes, const size_t message_size, uint8_t* resulting_field, const rune_message_info_t* message_parser, const uint8_t** verification_end_pointer) {
+                // Bear in mind, unknown fields will never be submessages
+                if (is_submessage) {
+                    // Get descriptor of submessage
+                    const rune_descriptor_t* restrict submessage_descriptor = descriptor->field_descriptors[DESCRIPTOR_INDEX(descriptor, index)];
 
-    // Assert that none of the pointers are NULL
-    assert(message_bytes != NULL);
-    assert(resulting_message != NULL);
-    assert(message_parser != NULL);
-    assert(verification_end_pointer != NULL);
+                    // Parse submessage recursively
+                    status = rune_decode_internal(encoded_buffer, size, &resulting_message[field_info->offset], submessage_descriptor, clear_fields);
+                } else {
+                    const uint8_t* field_endpoint = &resulting_message[field_info->offset + size];
+                    const uint8_t* end_of_field = &resulting_message[field_info->offset + field_info->size];
+                    uint8_t* restrict field_pointer = &resulting_message[field_info->offset];
 
-    // Parse field header
-    // ———————————————————
+                    // Clear fields if flag is set
+                    if (clear_fields) {
+                        // If field is unknown, then starting point will be the same as the end point
+                        RUNE_CLEAR_MEMORY(field_pointer, end_of_field);
+                    }
 
-    size_t status = 0;
-
-    uint32_t data_size = 0;
-    const size_t expected_end = (size_t)message_bytes + message_size;
-
-    rune_field_header_t header = (rune_field_header_t) {
-        // 3 most significant bits contain packaging type
-        .packaging = (*message_bytes >> 5) & 0b111,
-        // 5 least signification bits contain field index
-        .index    = *message_bytes & RUNE_FIELD_INDEX_BITS
-    };
-
-    // Check if verification field (Always 0)
-    if (header.index != 0 || !message_parser->parsing_data.has_verification) {
-        status = RUNE_NO_VERIFICATION_FIELD;
-        return status;
-    }
-
-    if (header.packaging != BOOLEAN_TRUE) {
-        uint8_t type_size = (header.packaging & 0x03);
-        uint8_t metadata_size = 0;
-
-        // Primitive case
-        // ———————————————
-
-        data_size = (1 << type_size);
-
-        // Array or submessage
-        // ————————————————————
-
-        // Metadata will be set to 0 if not an array, making the next operations inconsequential
-        metadata_size = (1 << type_size) * ((header.packaging & ARRAY_SMALL) != 0);
-
-        // Safety check - Within message bounds
-        if (((size_t)message_bytes + metadata_size) > expected_end) {
-            status = RUNE_OUT_OF_MESSAGE_BOUNDS;
-            return status;
+                    do {
+                        if (field_endpoint - field_pointer >= 4) {
+                            // Set only value if field is known
+                            if (known_field) {
+                                *(uint32_t*)field_pointer = *(uint32_t*)encoded_buffer;
+                            }
+                            field_pointer += 4;
+                            encoded_buffer += 4;
+                        } else {
+                            // Set only value if field is known
+                            if (known_field) {
+                                *field_pointer = *encoded_buffer;
+                            }
+                            field_pointer += 1;
+                            encoded_buffer += 1;
+                        }
+                    } while (field_pointer < field_endpoint);
+                }
+            }
         }
 
-        // Get size of data (if no error)
-        if ((metadata_size * (status == 0)) != 0) {
-            memcpy(&data_size, message_bytes, metadata_size);
+        // Check for null termination, and break without error if a null terminator is found
+        // Previous index is not found, as at this point it was set to whatever was just parsed, and thus the next index cannot legally be 0 ever
+        if (*encoded_buffer == 0x00) {
+            break;
         }
 
-        // Increment counter. If there was an error, operation will be aborted, so it does not matter in that case
-        message_bytes += metadata_size;
+        // End check
+        if ((uintptr_t)encoded_buffer >= expected_end) {
+            break;
+        };
+    } while (status == 0);
 
-        // Safety check - Within message bounds
-        if (((size_t)message_bytes + data_size) > expected_end) {
-            status = RUNE_OUT_OF_MESSAGE_BOUNDS;
-            return status;
-        }
+    return status & RUNE_STATUS_ERROR_MASK;
+}
 
-        message_bytes += data_size;
-    } else {
-        *resulting_field = 0x01;
-        message_bytes += 1;
-    }
+rune_status_t rune_decode_absolute(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
+    RUNE_CLEAR_MEMORY(resulting_message, &resulting_message[descriptor->size]);
+    return rune_decode_internal(encoded_buffer, buffer_size, resulting_message, descriptor, false);
+}
 
-    *verification_end_pointer = message_bytes;
+rune_status_t rune_decode_delta(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
+    return rune_decode_internal(encoded_buffer, buffer_size, resulting_message, descriptor, true);
+}
 
-    return status;
+rune_status_t rune_decode_pristine(const uint8_t* restrict message_bytes, const size_t message_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
+    return rune_decode_internal(message_bytes, message_size, resulting_message, descriptor, false);
 }
