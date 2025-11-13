@@ -32,8 +32,6 @@ static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer
 
     int_fast8_t previous_index = -1;
 
-    size_t status = 0;
-
     do {
         // Parse field header
         // ———————————————————
@@ -43,11 +41,13 @@ static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer
         uint32_t size = (1 << (packaging & 0b011));
 
         // Check that we are parsing fields in order. Fields must be encoded in ascending index order
-        status |= (previous_index >= index) << RUNE_MALFORMED_MESSAGE_SHIFT;
+        if (previous_index >= index) {
+            return RUNE_MALFORMED_MESSAGE;
+        }
 
         // See if the field is inside the known range. If not stop parsing
-        if ((status != RUNE_SUCCESS) || (index > descriptor->largest_field)) {
-            break;
+        if (index > descriptor->largest_field) {
+            return RUNE_SUCCESS;
         }
 
         // Update previous index for next loop iteration
@@ -75,89 +75,97 @@ static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer
             }
         } else {
             // Check if the data is within the message bounds
-            status |= ((uintptr_t)encoded_buffer + size > expected_end) << RUNE_OUT_OF_MESSAGE_BOUNDS_SHIFT;
-
-            if (status != RUNE_SUCCESS) {
-                break;
+            if ((uintptr_t)encoded_buffer + size > expected_end) {
+                return RUNE_OUT_OF_MESSAGE_BOUNDS;
             }
 
             // Array case
             // ———————————
 
             uint8_t* size_ptr = (uint8_t*)&size;
-            const uint_fast32_t array_size_counter = size * ((packaging & RUNE_ARRAY_SMALL) >> 2);
 
-            // Will only run if array_size_counter is not 0, which would indicate
+            // Check to see if data type is array. Boolean cases will have already been sorted out
+            bool is_array = (packaging & RUNE_ARRAY_SMALL) != 0;
+
+            // Will be 0 if data type not array
+            const uint_fast32_t array_size_counter = size * is_array;
+
+            // Will only run if array_size_counter is not 0, which would be the case if the data type is a primitive
             for (uint_fast32_t i = 0; i < array_size_counter; ++i) {
                 *size_ptr = *encoded_buffer;
                 ++size_ptr;
                 ++encoded_buffer;
             }
 
-            // Check that the data is within the bounds of the message
-            status |= ((uintptr_t)encoded_buffer + size > expected_end) << RUNE_OUT_OF_MESSAGE_BOUNDS_SHIFT;
+            // Check that the data is within the bounds of the message (there will be a new size and new encoded_buffer position if data type is array)
+            if ((uintptr_t)encoded_buffer + size > expected_end) {
+                return RUNE_OUT_OF_MESSAGE_BOUNDS;
+            }
 
             // Add data to resulting message
             // ——————————————————————————————
 
             // Check if message fits within field bounds
-            status |= (known_field * (size > field_info->size)) << RUNE_OUT_OF_FIELD_BOUNDS_SHIFT;
+            if (known_field * (size > field_info->size)) {
+                return RUNE_OUT_OF_FIELD_BOUNDS;
+            }
 
-            if (status == RUNE_SUCCESS) {
-                bool is_submessage = FIELD_IS_SUBMESSAGE(descriptor, index);
+            bool is_submessage = FIELD_IS_SUBMESSAGE(descriptor, index);
 
-                // Bear in mind, unknown fields will never be submessages
-                if (is_submessage) {
-                    // Get descriptor of submessage
-                    const rune_descriptor_t* restrict submessage_descriptor = descriptor->field_descriptors[DESCRIPTOR_INDEX(descriptor, index)];
+            // Bear in mind, unknown fields will never be submessages
+            if (is_submessage) {
+                // Get descriptor of submessage
+                const rune_descriptor_t* restrict submessage_descriptor = descriptor->field_descriptors[DESCRIPTOR_INDEX(descriptor, index)];
 
-                    // Parse submessage recursively
-                    status = rune_decode_internal(encoded_buffer, size, &resulting_message[field_info->offset], submessage_descriptor, clear_fields);
-                } else {
-                    const uint8_t* field_endpoint = &resulting_message[field_info->offset + size];
-                    const uint8_t* end_of_field = &resulting_message[field_info->offset + field_info->size];
-                    uint8_t* restrict field_pointer = &resulting_message[field_info->offset];
+                // Parse submessage recursively
+                const rune_status_t status = rune_decode_internal(encoded_buffer, size, &resulting_message[field_info->offset], submessage_descriptor, clear_fields);
 
-                    // Clear fields if flag is set
-                    if (clear_fields) {
-                        // If field is unknown, then starting point will be the same as the end point
-                        RUNE_CLEAR_MEMORY(field_pointer, end_of_field);
-                    }
-
-                    do {
-                        if (field_endpoint - field_pointer >= 4) {
-                            // Set only value if field is known
-                            if (known_field) {
-                                *(uint32_t*)field_pointer = *(uint32_t*)encoded_buffer;
-                            }
-                            field_pointer += 4;
-                            encoded_buffer += 4;
-                        } else {
-                            // Set only value if field is known
-                            if (known_field) {
-                                *field_pointer = *encoded_buffer;
-                            }
-                            field_pointer += 1;
-                            encoded_buffer += 1;
-                        }
-                    } while (field_pointer < field_endpoint);
+                if (status != RUNE_SUCCESS) {
+                    return status;
                 }
+
+            } else {
+                const uint8_t* field_endpoint = &resulting_message[field_info->offset + size];
+                const uint8_t* end_of_field = &resulting_message[field_info->offset + field_info->size];
+                uint8_t* restrict field_pointer = &resulting_message[field_info->offset];
+
+                // Clear fields if flag is set
+                if (clear_fields) {
+                    // If field is unknown, then starting point will be the same as the end point
+                    RUNE_CLEAR_MEMORY(field_pointer, end_of_field);
+                }
+
+                do {
+                    if (field_endpoint - field_pointer >= 4) {
+                        // Set only value if field is known
+                        if (known_field) {
+                            *(uint32_t*)field_pointer = *(uint32_t*)encoded_buffer;
+                        }
+                        field_pointer += 4;
+                        encoded_buffer += 4;
+                    } else {
+                        // Set only value if field is known
+                        if (known_field) {
+                            *field_pointer = *encoded_buffer;
+                        }
+                        field_pointer += 1;
+                        encoded_buffer += 1;
+                    }
+                } while (field_pointer < field_endpoint);
             }
         }
 
         // Check for null termination, and break without error if a null terminator is found
         // Previous index is not found, as at this point it was set to whatever was just parsed, and thus the next index cannot legally be 0 ever
         if (*encoded_buffer == 0x00) {
-            break;
+            return RUNE_SUCCESS;
         }
 
         // End check
         if ((uintptr_t)encoded_buffer >= expected_end) {
-            break;
+            return RUNE_SUCCESS;
         };
-    } while (status == 0);
-
-    return status & RUNE_STATUS_ERROR_MASK;
+    } while (1);
 }
 
 rune_status_t rune_decode_absolute(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
