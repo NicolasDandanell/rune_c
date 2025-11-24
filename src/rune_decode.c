@@ -1,6 +1,4 @@
-#include "rune.h"
 #include "rune_decode.h"
-#include <string.h>
 
 static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor, bool clear_fields) {
     const uintptr_t expected_end = (uintptr_t)encoded_buffer + buffer_size;
@@ -232,7 +230,6 @@ rune_status_t rune_extract_verifier(const uint8_t* restrict encoded_buffer, cons
     // ———————————————————————————————————
 
     const uint8_t* field_endpoint = &verifier[verifier_field->offset + size];
-    const uint8_t* end_of_field = &verifier[verifier_field->offset + verifier_field->size];
     uint8_t* restrict field_pointer = &verifier[verifier_field->offset];
 
     do {

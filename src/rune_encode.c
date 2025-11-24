@@ -1,6 +1,4 @@
-#include "rune_encode.h"
 #include "rune.h"
-#include "rune_operations.h"
 
 #define RUNE_BUILD_HEADER(packaging, index) ((packaging << 5) & RUNE_PACKAGING_BITS | (index & RUNE_FIELD_INDEX_BITS))
 
