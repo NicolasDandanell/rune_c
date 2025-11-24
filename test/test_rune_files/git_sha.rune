@@ -1,0 +1,10 @@
+message GitSha {
+    /* Full Git Sha of 20 bytes */
+    sha: [u8; 20] = 0;
+
+    /* Name of the person who created the commit. Large for testing purposes  */
+    committer: [char; 0x100] = 1;
+
+    /* Whether the code has has been modified from the commit */
+    dirty: bool   = 2;
+}

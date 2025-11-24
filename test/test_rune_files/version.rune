@@ -1,0 +1,44 @@
+enum VersionMatch: u8 {
+    /* Default version match. Versions that are either the same or higher will be accepted as valid */
+    SameOrHigher = 0;
+
+    /* Accept only installed images of this exact version. Higher version will be downgraded */
+    ExactVersion = 1;
+
+    /* Force the update through, regardless of what image is currently installed */
+    ForceVersion = 2;
+}
+
+enum PreReleaseStage: char {
+    NoPrerelease     = 0x00;
+    Alpha            = 0x61;
+    Beta             = 0x62;
+    ReleaseCandidate = 0x63;
+    Development      = 0x64;
+}
+
+/* Prerelease - Consists of two bytes, with the first marking the prerelease stage, and the second the prerelease version
+    Supported stages are: 'a' for Alpha, 'b' for beta, 'c' for release-candidate, and 'd' for development. Development versions are not compared, and are all assumed to be different.
+    Supported prerelease versions range from 0-255.
+    E.g. ['a', 0x05] would indicate Alpha v5, and ['c', 0x0D] would indicate release candidate v13 */
+struct PreRelease {
+    /* A type of prerelease from the PreReleaseStage enum */
+    stage: PreReleaseStage = 0;
+
+    /* Simple prerelease version number from 0 - 255. More than 255 attempts at a release would be troubling... */
+    version: u8          = 1;
+}
+
+message Version {
+    /* Major version */
+    major: u8               = 0;
+
+    /* Minor version  */
+    minor: u8               = 1;
+
+    /* Patch version  */
+    patch: u8               = 2;
+
+    /* Prerelease version (if any) */
+    pre_release: PreRelease = 3;
+}
