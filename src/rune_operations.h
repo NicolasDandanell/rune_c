@@ -3,16 +3,95 @@
 
 #include <stdint.h>
 
+// Runtime
+// ————————
+
+#ifdef RUNE_UNIT_TEST
+    #include <assert.h>
+    #include <stdio.h>
+    // Printing for unit testing
+    #define RUNE_TEST_PRINT(string, ...) printf(string, ##__VA_ARGS__)
+    // Test assertions
+    #define RUNE_ASSERT(assertion)       assert(assertion)
+#else
+    // Printing for unit testing
+    #define RUNE_TEST_PRINT(string, ...)
+    // Test assertions
+    #define RUNE_ASSERT(assertion)
+#endif
+
+// Clear memory buffer
+// ————————————————————
+
+/**
+ * @brief Clear memory area, setting it all to 0x00. Used instead of memset(0x00) in case no std library is required
+ * @note  Unknown fields will not clear anything, as their size is zero, so data_start == data_end
+ */
+#define RUNE_CLEAR_MEMORY(data_start, data_end) {          \
+    uint8_t* restrict clearing_pointer = data_start;       \
+    if (data_start < data_end) {                           \
+        do {                                               \
+            if (data_end - clearing_pointer >= 4) {        \
+                *(uint32_t*)clearing_pointer = 0x00000000; \
+                clearing_pointer += 4;                     \
+            } else {                                       \
+                *clearing_pointer = 0x00;                  \
+                clearing_pointer += 1;                     \
+            }                                              \
+        } while (clearing_pointer < data_end);             \
+    }                                                      \
+}
+
 // Count leading zeroes
 // —————————————————————
 
+// Fallback value is the one used if the value is 0
+
 #ifdef __builtin_clzg
-// Count Leading Zero bits in 32 bit number
-#define CLZ(value, fallback) __builtin_clzg(value, fallback)
+    /** Count Leading Zero bits in 32 bit number */
+    #define RUNE_CLZ(value, fallback) __builtin_clzg(value, fallback)
 #else
-// Count Leading Zero bits in 32 bit number
-#define CLZ(value, fallback) __builtin_clz(value)
+    /** Count Leading Zero bits in 32 bit number */
+    #define RUNE_CLZ(value, fallback) __builtin_clz(value)
 #endif
+
+
+// Count trailing zeroes
+// ——————————————————————
+
+#ifdef __builtin_ctzg
+    /** Count Trailing Zero bits in 32 bit number */
+    #define RUNE_CTZ(value, fallback) __builtin_ctzg(value, fallback)
+#else
+    /** Count Trailing Zero bits in 32 bit number */
+    #define RUNE_CTZ(value, fallback) __builtin_ctz(value)
+#endif
+
+// Could bit "Population" (How many bits in an int are set to 1)
+// ——————————————————————————————————————————————————————————————
+
+#ifdef __builtin_popcount
+    /**  */
+    #define RUNE_POPCOUNT(integer) __builtin_popcount(integer)
+#else
+    /**  */
+    static inline uint32_t rune_popcount32(uint32_t x) {
+        x = x - ((x >> 1) & 0x55555555u);
+        x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
+        x = (x + (x >> 4)) & 0x0F0F0F0Fu;
+        x = x * 0x01010101u;
+        return x >> 24;
+    }
+#define RUNE_POPCOUNT(integer) rune_popcount32(integer)
+#endif
+
+
+
+#define DESCRIPTOR_INDEX(descriptor, index) RUNE_POPCOUNT(descriptor->descriptor_flags & ((1 << index) - 1))
+
+#define FIELD_IS_SUBMESSAGE(descriptor, index) ((descriptor->descriptor_flags & (1 << index)) != 0)
+
+
 
 /*
     y = __CLZ(x);          // ARM Cortex-M3/M4, IAR compiler (CMSIS standard)
@@ -82,15 +161,6 @@
     }
 */
 
-// Count trailing zeroes
-// ——————————————————————
-
-#ifdef __builtin_clz
-#define CTZ(value) __builtin_clz(value)
-#elif __builtin_clzg
-#define CTZ(value) __builtin_clzg(value)
-#endif
-
 /*
     unsigned int v;      // 32-bit word input to count zero bits on right
     unsigned int c = 32; // c will be the number of zero bits on the right
@@ -106,23 +176,6 @@
 // Count bit "population"
 // ———————————————————————
 
-#ifdef __builtin_popcount
-#define RUNE_POPCOUNT(integer) __builtin_popcount(integer)
-#else
-static inline uint32_t rune_popcount32(uint32_t x) {
-    x = x - ((x >> 1) & 0x55555555u);
-    x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
-    x = (x + (x >> 4)) & 0x0F0F0F0Fu;
-    x = x * 0x01010101u;
-    return x >> 24;
-}
-#define RUNE_POPCOUNT(integer) rune_popcount32(integer)
-#endif
-
-#define DESCRIPTOR_INDEX(descriptor, index) RUNE_POPCOUNT(descriptor->descriptor_flags & ((1 << index) - 1))
-
-
-#define FIELD_IS_SUBMESSAGE(descriptor, index) ((descriptor->descriptor_flags & (1 << index)) != 0)
 
 // __builtin_popcount()
 

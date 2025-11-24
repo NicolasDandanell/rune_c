@@ -1,3 +1,5 @@
 build
+decode.o
+encode.o
 test_binaries
 test_rune_files

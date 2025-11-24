@@ -2,26 +2,6 @@
 #include "rune.h"
 #include "rune_operations.h"
 
-#ifdef RUNE_UNIT_TEST
-#include <assert.h>
-#include <stdio.h>
-// Printing for unit testing
-#define RUNE_TEST_PRINT(string, ...) printf(string, ##__VA_ARGS__)
-// Test assertions
-#define RUNE_ASSERT(assertion)       assert(assertion)
-#else
-// Printing for unit testing
-#define RUNE_TEST_PRINT(string, ...)
-// Test assertions
-#define RUNE_ASSERT(assertion)
-#endif
-
-/* (RUNE_POPCOUNT(data_size) == 1) && ((data_size & 0xFFFFFFF0) == 0); */
-
-// rune_status_t encode_message(const uint8_t* restrict struct_bytes, const size_t struct_size, uint8_t* restrict encoded_buffer, const size_t buffer_size, size_t* restrict encoded_size, const rune_descriptor_t* restrict descriptor) {
-//     return 0;
-// }
-
 #define RUNE_BUILD_HEADER(packaging, index) ((packaging << 5) & RUNE_PACKAGING_BITS | (index & RUNE_FIELD_INDEX_BITS))
 
 #define DATA_SIZE_BYTE_SIZE(data_size) (4 - (RUNE_CLZ(data_size, 32) / 8))
@@ -39,7 +19,7 @@
     }
 
 // 0xC0
-uint32_t rune_encoded_size(const uint8_t* restrict struct_bytes, const rune_descriptor_t* restrict descriptor) {
+size_t rune_encoded_size(const uint8_t* restrict struct_bytes, const rune_descriptor_t* restrict descriptor) {
     RUNE_ASSERT(struct_bytes != NULL);
     RUNE_ASSERT(descriptor != NULL);
 

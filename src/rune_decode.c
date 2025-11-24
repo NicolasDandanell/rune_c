@@ -2,26 +2,6 @@
 #include "rune_decode.h"
 #include <string.h>
 
-// Add as optional flag
-#define RUNE_ASSERT(X)
-
-// Clear memory area, setting it all to 0x00. Used instead of memset(0x00) for speed, and in case no std library is required
-// Note: Unknown fields will not clear anything, as their size is zero, so data_start == data_end
-#define RUNE_CLEAR_MEMORY(data_start, data_end) {          \
-    uint8_t* restrict clearing_pointer = data_start;       \
-    if (data_start < data_end) {                           \
-        do {                                               \
-            if (data_end - clearing_pointer >= 4) {        \
-                *(uint32_t*)clearing_pointer = 0x00000000; \
-                clearing_pointer += 4;                     \
-            } else {                                       \
-                *clearing_pointer = 0x00;                  \
-                clearing_pointer += 1;                     \
-            }                                              \
-        } while (clearing_pointer < data_end);             \
-    }                                                      \
-}
-
 static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor, bool clear_fields) {
     const uintptr_t expected_end = (uintptr_t)encoded_buffer + buffer_size;
 
