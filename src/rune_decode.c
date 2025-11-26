@@ -1,6 +1,6 @@
 #include "rune_decode.h"
 
-static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor, bool clear_fields) {
+rune_status_t rune_decode(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
     const uintptr_t expected_end = (uintptr_t)encoded_buffer + buffer_size;
 
     int_fast8_t previous_index = -1;
@@ -33,18 +33,13 @@ static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer
         // Advance pointer. Will hit either data, next header if boolean, or end of message
         ++encoded_buffer;
 
-        if (packaging == RUNE_BOOLEAN_TRUE) {
+        if (packaging == RUNE_CLEAR_FIELD) {
             // Check if field is known
             if (known_field) {
-                // Clear field if flag is set
-                if (clear_fields) {
-                    const uint8_t* end_of_field = &resulting_message[field_info->offset + field_info->size];
-                    uint8_t* restrict field_pointer = &resulting_message[field_info->offset];
-                    RUNE_CLEAR_MEMORY(field_pointer, end_of_field);
-                }
-
-                // Set field value to 1
-                resulting_message[field_info->offset] = true;
+                // Clear field
+                const uint8_t* end_of_field = &resulting_message[field_info->offset + field_info->size];
+                uint8_t* restrict field_pointer = &resulting_message[field_info->offset];
+                RUNE_CLEAR_MEMORY(field_pointer, end_of_field);
             }
         } else {
             // Check if the data is within the message bounds
@@ -91,7 +86,7 @@ static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer
                 const rune_descriptor_t* restrict submessage_descriptor = descriptor->field_descriptors[DESCRIPTOR_INDEX(descriptor, index)];
 
                 // Parse submessage recursively
-                const rune_status_t status = rune_decode_internal(encoded_buffer, size, &resulting_message[field_info->offset], submessage_descriptor, clear_fields);
+                const rune_status_t status = rune_decode(encoded_buffer, size, &resulting_message[field_info->offset], submessage_descriptor);
 
                 if (status != RUNE_SUCCESS) {
                     return status;
@@ -102,11 +97,8 @@ static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer
                 const uint8_t* end_of_field = &resulting_message[field_info->offset + field_info->size];
                 uint8_t* restrict field_pointer = &resulting_message[field_info->offset];
 
-                // Clear fields if flag is set
-                if (clear_fields) {
-                    // If field is unknown, then starting point will be the same as the end point
-                    RUNE_CLEAR_MEMORY(field_pointer, end_of_field);
-                }
+                // If field is unknown, then starting point will be the same as the end point
+                RUNE_CLEAR_MEMORY(field_pointer, end_of_field);
 
                 do {
                     if (field_endpoint - field_pointer >= 4) {
@@ -134,39 +126,6 @@ static rune_status_t rune_decode_internal(const uint8_t* restrict encoded_buffer
     } while (((uintptr_t)encoded_buffer < expected_end) && (*encoded_buffer != 0x00));
 
     return RUNE_SUCCESS;
-}
-
-rune_status_t rune_decode_absolute(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
-    // Assert that none of the pointers are NULL
-    RUNE_ASSERT(encoded_buffer != NULL);
-    RUNE_ASSERT(resulting_message != NULL);
-    RUNE_ASSERT(descriptor != NULL);
-
-    // Clear resulting message
-    RUNE_CLEAR_MEMORY(resulting_message, &resulting_message[descriptor->size]);
-
-    // Decode encoded message
-    return rune_decode_internal(encoded_buffer, buffer_size, resulting_message, descriptor, false);
-}
-
-rune_status_t rune_decode_delta(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
-    // Assert that none of the pointers are NULL
-    RUNE_ASSERT(encoded_buffer != NULL);
-    RUNE_ASSERT(resulting_message != NULL);
-    RUNE_ASSERT(descriptor != NULL);
-
-    // Decode encoded message
-    return rune_decode_internal(encoded_buffer, buffer_size, resulting_message, descriptor, true);
-}
-
-rune_status_t rune_decode_pristine(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict resulting_message, const rune_descriptor_t* restrict descriptor) {
-    // Assert that none of the pointers are NULL
-    RUNE_ASSERT(encoded_buffer != NULL);
-    RUNE_ASSERT(resulting_message != NULL);
-    RUNE_ASSERT(descriptor != NULL);
-
-    // Decode encoded message
-    return rune_decode_internal(encoded_buffer, buffer_size, resulting_message, descriptor, false);
 }
 
 rune_status_t rune_extract_verifier(const uint8_t* restrict encoded_buffer, const size_t buffer_size, uint8_t* restrict verifier, size_t* data_start_index, const rune_descriptor_t* restrict descriptor) {

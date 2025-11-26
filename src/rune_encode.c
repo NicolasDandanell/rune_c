@@ -1,4 +1,4 @@
-#include "rune.h"
+#include "rune_encode.h"
 
 #define RUNE_BUILD_HEADER(packaging, index) ((packaging << 5) & RUNE_PACKAGING_BITS | (index & RUNE_FIELD_INDEX_BITS))
 
@@ -16,8 +16,7 @@
         }                                                      \
     }
 
-// 0xC0
-size_t rune_encoded_size(const uint8_t* restrict struct_bytes, const rune_descriptor_t* restrict descriptor) {
+size_t rune_encoded_size(const uint8_t* restrict struct_bytes, const rune_descriptor_t* restrict descriptor, const bool encode_clearance) {
     RUNE_ASSERT(struct_bytes != NULL);
     RUNE_ASSERT(descriptor != NULL);
 
@@ -35,7 +34,7 @@ size_t rune_encoded_size(const uint8_t* restrict struct_bytes, const rune_descri
         if (FIELD_IS_SUBMESSAGE(descriptor, index)) {
             const rune_descriptor_t* restrict submessage_descriptor = descriptor->field_descriptors[DESCRIPTOR_INDEX(descriptor, index)];
 
-            data_size = rune_encoded_size(field_bytes, submessage_descriptor);
+            data_size = rune_encoded_size(field_bytes, submessage_descriptor, encode_clearance);
         } else {
             FIELD_DATA_CONTENT(field_bytes, field_descriptor->size, data_size);
         }
@@ -47,14 +46,11 @@ size_t rune_encoded_size(const uint8_t* restrict struct_bytes, const rune_descri
         encoded_size += data_size != 0;
 
         switch (data_size) {
-            case 0: continue;
-            case 1: {
-                // Check for boolean case, otherwise fall through
-                if (field_bytes[0] == 1) {
-                    continue;
-                }
-            };
+            case 0:
+                encoded_size += encode_clearance;
+                continue;
 
+            case 1:
             case 2:
             case 4:
             case 8:
@@ -71,7 +67,7 @@ size_t rune_encoded_size(const uint8_t* restrict struct_bytes, const rune_descri
     return encoded_size;
 }
 
-rune_status_t rune_encode(const uint8_t* restrict struct_bytes, uint8_t* restrict encoded_buffer, const size_t encoded_buffer_size, size_t* restrict encoded_size, const rune_descriptor_t* descriptor) {
+rune_status_t rune_encode(const uint8_t* restrict struct_bytes, uint8_t* restrict encoded_buffer, const size_t encoded_buffer_size, size_t* restrict encoded_size, const rune_descriptor_t* descriptor, const bool encode_clearance) {
     RUNE_ASSERT(struct_bytes != NULL);
     RUNE_ASSERT(encoded_buffer != NULL);
     RUNE_ASSERT(encoded_size != NULL);
@@ -90,16 +86,17 @@ rune_status_t rune_encode(const uint8_t* restrict struct_bytes, uint8_t* restric
         if (FIELD_IS_SUBMESSAGE(descriptor, index)) {
             const rune_descriptor_t* restrict submessage_descriptor = descriptor->field_descriptors[DESCRIPTOR_INDEX(descriptor, index)];
 
-            data_size = rune_encoded_size(field_bytes, submessage_descriptor);
+            data_size = rune_encoded_size(field_bytes, submessage_descriptor, encode_clearance);
         } else {
             FIELD_DATA_CONTENT(field_bytes, field_descriptor->size, data_size);
         }
 
         uint32_t metadata_size = 0;
-        bool boolean_case = (data_size == 1) && (field_bytes[0] == 1);
 
-        if (data_size != 0) {
+        // Check if data is zero, and whether to encode zero valued data to clear field
+        if (data_size != 0 || encode_clearance) {
             switch (data_size) {
+                case 0:
                 case 1:
                 case 2:
                 case 4:
@@ -112,37 +109,29 @@ rune_status_t rune_encode(const uint8_t* restrict struct_bytes, uint8_t* restric
             }
 
             // Add to encoded size, and use it for buffer bounds check
-            *encoded_size += (1 + metadata_size + data_size - boolean_case);
+            *encoded_size += (1 + metadata_size + data_size);
 
             // Buffer bounds check
             if (*encoded_size > encoded_buffer_size) {
                 return RUNE_OUT_OF_MESSAGE_BOUNDS;
             }
 
-            // Check for boolean case
-            if (!boolean_case) {
-                const uint8_t packaging = RUNE_BUILD_PACKAGING(metadata_size, data_size);
+            const uint8_t packaging = data_size != 0 ? RUNE_BUILD_PACKAGING(metadata_size, data_size) : RUNE_CLEAR_FIELD;
 
-                *encoded_buffer = RUNE_BUILD_HEADER(packaging, index);
-                ++encoded_buffer;
+            *encoded_buffer = RUNE_BUILD_HEADER(packaging, index);
+            ++encoded_buffer;
 
-                // Add size metadata if any
-                for (uint8_t i = 0; i < metadata_size; ++i) {
-                    *encoded_buffer = ((uint8_t*)&data_size)[i];
-                    ++encoded_buffer;
-                }
-
-                // Add data
-                for (uint32_t i = 0; i < data_size; ++i) {
-                    *encoded_buffer = field_bytes[i];
-                    ++encoded_buffer;
-                }
-            } else {
-                // Boolean case
-                *encoded_buffer = RUNE_BUILD_HEADER(0b111, index);
+            // Add size metadata if any
+            for (uint8_t i = 0; i < metadata_size; ++i) {
+                *encoded_buffer = ((uint8_t*)&data_size)[i];
                 ++encoded_buffer;
             }
 
+            // Add data
+            for (uint32_t i = 0; i < data_size; ++i) {
+                *encoded_buffer = field_bytes[i];
+                ++encoded_buffer;
+            }
         }
 
         ++index;
