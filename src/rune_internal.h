@@ -37,4 +37,10 @@
 
 #include "rune_operations.h"
 
+#define RUNE_BUILD_HEADER(packaging, index) ((packaging << 5) & RUNE_PACKAGING_BITS | (index & RUNE_FIELD_INDEX_BITS))
+
+#define DATA_SIZE_BYTE_SIZE(data_size) (4 - (RUNE_CLZ(data_size, 32) / 8))
+
+#define RUNE_BUILD_PACKAGING(metadata_size, data_size) (uint8_t)(((metadata_size != 0) << 2) | RUNE_CTZ((metadata_size * (metadata_size != 0)) | (data_size * (metadata_size == 0)), 0))
+
 #endif // RUNE_INTERNAL_H

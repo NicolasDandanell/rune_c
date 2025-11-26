@@ -73,11 +73,6 @@ rune_status_t rune_decode(const uint8_t* restrict encoded_buffer, const size_t b
             // Add data to resulting message
             // ——————————————————————————————
 
-            // Check if message fits within field bounds
-            if (known_field * (size > field_info->size)) {
-                return RUNE_OUT_OF_FIELD_BOUNDS;
-            }
-
             bool is_submessage = FIELD_IS_SUBMESSAGE(descriptor, index);
 
             // Bear in mind, unknown fields will never be submessages
@@ -85,7 +80,7 @@ rune_status_t rune_decode(const uint8_t* restrict encoded_buffer, const size_t b
                 // Get descriptor of submessage
                 const rune_descriptor_t* restrict submessage_descriptor = descriptor->field_descriptors[DESCRIPTOR_INDEX(descriptor, index)];
 
-                // Parse submessage recursively
+                // Decode submessage recursively
                 const rune_status_t status = rune_decode(encoded_buffer, size, &resulting_message[field_info->offset], submessage_descriptor);
 
                 if (status != RUNE_SUCCESS) {
@@ -96,6 +91,11 @@ rune_status_t rune_decode(const uint8_t* restrict encoded_buffer, const size_t b
                 const uint8_t* field_endpoint = &resulting_message[field_info->offset + size];
                 const uint8_t* end_of_field = &resulting_message[field_info->offset + field_info->size];
                 uint8_t* restrict field_pointer = &resulting_message[field_info->offset];
+
+                // Check if message fits within field bounds
+                if (known_field * (size > field_info->size)) {
+                    return RUNE_OUT_OF_FIELD_BOUNDS;
+                }
 
                 // If field is unknown, then starting point will be the same as the end point
                 RUNE_CLEAR_MEMORY(field_pointer, end_of_field);

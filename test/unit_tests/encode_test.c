@@ -1,18 +1,7 @@
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <string.h>
-#include <stdio.h>
-
-#include <assert.h>
-
 #include "version.rune.h"
 #include "git_sha.rune.h"
 
 #include "rune_encode.h"
-
-#define RUNE_BUILD_HEADER(packaging, index) (((packaging << 5) & RUNE_PACKAGING_BITS) | (index & RUNE_FIELD_INDEX_BITS))
-
 
 void beforeEach_encode(void) {
 
@@ -46,11 +35,6 @@ void test_encode_simple_message_I(void) {
         RUNE_BUILD_HEADER(RUNE_PRIMITIVE_SHORT, 3), 0x01, 0x02
     };
 
-    // 0xE0,
-    // 0x01, 0x02,
-    // -
-    // 0x23, 0x01, 0x02
-
     version_t version = {
         .major = 1,
         .minor = 2,
@@ -76,8 +60,6 @@ void test_encode_simple_message_I(void) {
     size_t encoded_size = 0;
 
     rune_status_t status = rune_encode((uint8_t*)&version, encoded_buffer, VERSION_OPTIMAL_ENCODED_SIZE, &encoded_size, VERSION_DESCRIPTOR, false);
-
-    // print_buffers(comparison_buffer, encoded_buffer, encoded_size);
 
     assert(RUNE_SUCCESS == status);
     assert(expected_encoded_size == encoded_size);

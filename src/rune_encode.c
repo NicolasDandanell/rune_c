@@ -1,11 +1,5 @@
 #include "rune_encode.h"
 
-#define RUNE_BUILD_HEADER(packaging, index) ((packaging << 5) & RUNE_PACKAGING_BITS | (index & RUNE_FIELD_INDEX_BITS))
-
-#define DATA_SIZE_BYTE_SIZE(data_size) (4 - (RUNE_CLZ(data_size, 32) / 8))
-
-#define RUNE_BUILD_PACKAGING(metadata_size, data_size) (uint8_t)(((metadata_size != 0) << 2) | RUNE_CTZ((metadata_size * (metadata_size != 0)) | (data_size * (metadata_size == 0)), 0))
-
 /** Finds how many non-zero bytes of data a field contains */
 #define FIELD_DATA_CONTENT(field_bytes, field_size, data_size) \
     /* Optimize for 4 byte reading later */                    \
@@ -74,7 +68,6 @@ rune_status_t rune_encode(const uint8_t* restrict struct_bytes, uint8_t* restric
     RUNE_ASSERT(descriptor != NULL);
 
     int_fast8_t index = 0;
-    // uint_fast32_t encoded_size = 0;
 
     do {
         // Get descriptor & field pointer for easier readability
@@ -109,7 +102,8 @@ rune_status_t rune_encode(const uint8_t* restrict struct_bytes, uint8_t* restric
             }
 
             // Add to encoded size, and use it for buffer bounds check
-            *encoded_size += (1 + metadata_size + data_size);
+            const size_t total_field_size = (1 + metadata_size + data_size);
+            *encoded_size += total_field_size;
 
             // Buffer bounds check
             if (*encoded_size > encoded_buffer_size) {
@@ -127,10 +121,27 @@ rune_status_t rune_encode(const uint8_t* restrict struct_bytes, uint8_t* restric
                 ++encoded_buffer;
             }
 
-            // Add data
-            for (uint32_t i = 0; i < data_size; ++i) {
-                *encoded_buffer = field_bytes[i];
-                ++encoded_buffer;
+            if (FIELD_IS_SUBMESSAGE(descriptor, index) && data_size != 0) {
+                // Get descriptor of submessage
+                const rune_descriptor_t* restrict submessage_descriptor = descriptor->field_descriptors[DESCRIPTOR_INDEX(descriptor, index)];
+
+                size_t space_available = encoded_buffer_size - *encoded_size - total_field_size;
+                size_t submessage_encoded_size = 0;
+
+                // Decode submessage recursively
+                rune_status_t status = rune_encode(field_bytes, encoded_buffer, space_available, &submessage_encoded_size, submessage_descriptor, encode_clearance);
+
+                encoded_buffer += submessage_encoded_size;
+
+                if (status != RUNE_SUCCESS) {
+                    return status;
+                }
+            } else {
+                // Add data
+                for (uint32_t i = 0; i < data_size; ++i) {
+                    *encoded_buffer = field_bytes[i];
+                    ++encoded_buffer;
+                }
             }
         }
 

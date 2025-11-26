@@ -1,15 +1,7 @@
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <string.h>
-#include <stdio.h>
-
-#include <assert.h>
-
 #include "rune_decode.h"
 
-#include "version.rune.h"
 #include "git_sha.rune.h"
+#include "version.rune.h"
 
 void beforeEach_decode(void) {
 
