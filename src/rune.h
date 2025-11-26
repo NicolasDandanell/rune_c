@@ -17,8 +17,6 @@ typedef enum protocol_status {
     RUNE_INVALID_POINTER       = 0b00010000, // 0x10
     RUNE_MALFORMED_MESSAGE     = 0b00100000, // 0x20
     RUNE_NO_VERIFIER           = 0b01000000, // 0x40
-
-    // Normal end of message   = 0b10000000, // 0x80
 } rune_status_t;
 
 /** How the data has been encoded in Rune */
@@ -29,13 +27,13 @@ typedef enum rune_packaging: uint_fast8_t {
     RUNE_PRIMITIVE_INT   = 0x02, // Encodes to 0b01000000
     RUNE_PRIMITIVE_LONG  = 0x03, // Encodes to 0b01100000
 
-    // Data
+    // Byte arrays
     RUNE_ARRAY_SMALL     = 0x04, // Encodes to 0b10000000
     RUNE_ARRAY_SHORT     = 0x05, // Encodes to 0b10100000
     RUNE_ARRAY_LARGE     = 0x06, // Encodes to 0b11000000
 
-    // Boolean - Can also be used for primitives when the value is 1
-    RUNE_BOOLEAN_TRUE    = 0x07, // 0xE0 - 0b11100000
+    // Used to clear fields back to default 0 value
+    RUNE_CLEAR_FIELD     = 0x07, // Encodes to 0b11100000
 } rune_packaging_t;
 
 // Struct definitions
