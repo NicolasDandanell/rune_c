@@ -1,10 +1,6 @@
 #ifndef RUNE_INTERNAL_H
 #define RUNE_INTERNAL_H
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-
 // Internal definitions
 // —————————————————————
 
@@ -15,7 +11,11 @@
 // Inclusions
 // ———————————
 
-#include "rune_operations.h"
+// Include standard headers
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
 
 #ifdef __has_include
     #if __has_include ("runic_definitions.h")
@@ -35,6 +35,6 @@
     #include "runic_definitions.h"
 #endif
 
-
+#include "rune_operations.h"
 
 #endif // RUNE_INTERNAL_H
